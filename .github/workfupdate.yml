@@ -1,0 +1,64 @@
+name: Update Nginx Version
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: update-nginx-version
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Check and update Nginx version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          CURRENT=$(tr -d '[:space:]' < NGINX_VERSION)
+
+          LATEST=$(gh api repos/nginx/nginx/releases/latest \
+            --jq '.tag_name | ltrimstr("release-")')
+
+          [[ "$CURRENT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          echo "Current: $CURRENT"
+          echo "Latest:  $LATEST"
+
+          if [[ "$CURRENT" == "$LATEST" ]]; then
+            echo "Already up to date."
+            exit 0
+          fi
+
+          if [[ "$(printf '%s\n' "$CURRENT" "$LATEST" | sort -V | tail -n 1)" != "$LATEST" ]]; then
+            echo "Skip downgrade."
+            exit 0
+          fi
+
+          printf '%s\n' "$LATEST" > NGINX_VERSION
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add NGINX_VERSION
+          git commit -m "chore: update nginx to $LATEST"
+          git push origin main
+
+          gh workflow run nginx.yml --ref main
